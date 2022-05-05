@@ -15,7 +15,7 @@ function checkState(t, getState, expected) {
   const state = getState();
   const got = [];
   for (const key of Object.getOwnPropertyNames(state)) {
-    if (key !== 'activityhash') {
+    if (key !== 'activityhash' && key !== 'kernelStats') {
       // the hash is just too annoying to compare against
       got.push([key, state[key]]);
     }
@@ -236,7 +236,9 @@ function buildKeeperStorageInMemory() {
 function duplicateKeeper(getState) {
   const store = initSwingStore(null);
   setAllState(store, { kvStuff: getState(), streamStuff: new Map() });
-  return makeKernelKeeper(store, null, createSHA256);
+  const kernelKeeper = makeKernelKeeper(store, null, createSHA256);
+  kernelKeeper.loadStats();
+  return kernelKeeper;
 }
 
 test('hostStorage param guards', async t => {
@@ -701,6 +703,22 @@ test('meters', async t => {
   t.deepEqual(k.getMeter(m3), { remaining: 'unlimited', threshold: 5n });
 });
 
+const makeTestCrankHasher = k => {
+  const h = createHash('sha256');
+  const update = (...args) => {
+    h.update(args.map(val => `${val}\n`).join(''));
+  };
+  const digest = () => {
+    update('add', 'kernelStats', JSON.stringify(k.getStats()));
+    return h.digest('hex');
+  };
+
+  return {
+    update,
+    digest,
+  };
+};
+
 test('crankhash - initial state and additions', t => {
   const store = buildKeeperStorageInMemory();
   const k = makeKernelKeeper(store, null, createSHA256);
@@ -713,12 +731,12 @@ test('crankhash - initial state and additions', t => {
   // a crank which sets a single key produces a stable crankhash, which does
   // not depend upon the earlier activityhash of kernel state
   k.kvStore.set('one', '1');
-  let h = createHash('sha256');
-  h.update('add\n' + 'one\n' + '1\n');
-  const expCrankhash = h.digest('hex');
+  let h = makeTestCrankHasher(k);
+  h.update('add', 'one', '1');
+  const expCrankhash = h.digest();
   t.is(
     expCrankhash,
-    '29dedad4ccd119b6f7d80109590cc357c69eb4f03210cdbc9b1c982cd228fd8b',
+    '8e50920ee3bc252ee8e6ac62b94ae8b5d59d1b09a5587d06b7594310b918b2bc',
   );
 
   h = createHash('sha256');
@@ -747,12 +765,12 @@ test('crankhash - skip keys', t => {
   k.commitCrank();
 
   k.kvStore.set('one', '1');
-  const h = createHash('sha256');
-  h.update('add\n' + 'one\n' + '1\n');
-  const expCrankhash = h.digest('hex');
+  const h = makeTestCrankHasher(k);
+  h.update('add', 'one', '1');
+  const expCrankhash = h.digest();
   t.is(
     expCrankhash,
-    '29dedad4ccd119b6f7d80109590cc357c69eb4f03210cdbc9b1c982cd228fd8b',
+    '8e50920ee3bc252ee8e6ac62b94ae8b5d59d1b09a5587d06b7594310b918b2bc',
   );
   t.is(k.commitCrank().crankhash, expCrankhash);
 
@@ -777,24 +795,24 @@ test('crankhash - duplicate set', t => {
   k.commitCrank();
 
   k.kvStore.set('one', '1');
-  const h = createHash('sha256');
-  h.update('add\n' + 'one\n' + '1\n');
-  const expCrankhash = h.digest('hex');
+  const h = makeTestCrankHasher(k);
+  h.update('add', 'one', '1');
+  const expCrankhash = h.digest();
   t.is(
     expCrankhash,
-    '29dedad4ccd119b6f7d80109590cc357c69eb4f03210cdbc9b1c982cd228fd8b',
+    '8e50920ee3bc252ee8e6ac62b94ae8b5d59d1b09a5587d06b7594310b918b2bc',
   );
   t.is(k.commitCrank().crankhash, expCrankhash);
 
   k.kvStore.set('one', '1');
   k.kvStore.set('one', '1');
-  const h2 = createHash('sha256');
-  h2.update('add\n' + 'one\n' + '1\n');
-  h2.update('add\n' + 'one\n' + '1\n');
-  const expCrankhash2 = h2.digest('hex');
+  const h2 = makeTestCrankHasher(k);
+  h2.update('add', 'one', '1');
+  h2.update('add', 'one', '1');
+  const expCrankhash2 = h2.digest();
   t.is(
     expCrankhash2,
-    '6e82c45c44062ceb71cf242a79aa76578a2dd3002e0b76d756790418914ccc34',
+    '77bb75fe81deb40d1506abaf9378646e5a771acba192efcec9dabfb0f7dd8ebf',
   );
   t.is(k.commitCrank().crankhash, expCrankhash2);
 });
@@ -807,14 +825,14 @@ test('crankhash - set and delete', t => {
   k.createStartingKernelState('local');
   k.commitCrank();
 
-  const h1 = createHash('sha256');
-  const expCrankhash1 = h1.digest('hex');
+  const h1 = makeTestCrankHasher(k);
+  const expCrankhash1 = h1.digest();
   t.is(k.commitCrank().crankhash, expCrankhash1); // empty
 
-  const h2 = createHash('sha256');
-  h2.update('add\n' + 'one\n' + '1\n');
-  h2.update('delete\n' + 'one\n');
-  const expCrankhash2 = h2.digest('hex');
+  const h2 = makeTestCrankHasher(k);
+  h2.update('add', 'one', '1');
+  h2.update('delete', 'one');
+  const expCrankhash2 = h2.digest();
 
   k.kvStore.set('one', '1');
   k.kvStore.delete('one');
