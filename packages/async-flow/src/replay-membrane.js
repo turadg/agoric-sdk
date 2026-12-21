@@ -1,5 +1,5 @@
 import { isVow } from '@agoric/vow/src/vow-utils.js';
-import { heapVowE } from '@agoric/vow/vat.js';
+import makeE from '@agoric/vow/src/E.js';
 import { throwLabeled } from '@endo/common/throw-labeled.js';
 import { Fail, X, b, makeError, q } from '@endo/errors';
 import { E } from '@endo/eventual-send';
@@ -53,6 +53,10 @@ export const makeReplayMembraneForTesting = ({
   __eventualSendForTesting,
 }) => {
   const { when, makeVowKit } = vowTools;
+
+  // Eventual sends shorten vows with the host's own `when`, so they follow
+  // whichever retry policy the host's vowTools were prepared with.
+  const vowE = makeE(HandledPromise, { unwrap: when, additional: { when } });
 
   const equate = makeEquate(bijection);
 
@@ -254,8 +258,8 @@ export const makeReplayMembraneForTesting = ({
   const performSendOnly = (hostTarget, optVerb, hostArgs) => {
     try {
       optVerb === undefined
-        ? heapVowE.sendOnly(hostTarget)(...hostArgs)
-        : heapVowE.sendOnly(hostTarget)[optVerb](...hostArgs);
+        ? vowE.sendOnly(hostTarget)(...hostArgs)
+        : vowE.sendOnly(hostTarget)[optVerb](...hostArgs);
     } catch (hostProblem) {
       throw Panic`internal: eventual sendOnly synchronously failed ${hostProblem}`;
     }
@@ -282,8 +286,8 @@ export const makeReplayMembraneForTesting = ({
     try {
       const hostPromise =
         optVerb === undefined
-          ? heapVowE(hostTarget)(...hostArgs)
-          : heapVowE(hostTarget)[optVerb](...hostArgs);
+          ? vowE(hostTarget)(...hostArgs)
+          : vowE(hostTarget)[optVerb](...hostArgs);
       resolver.resolve(hostPromise); // TODO does this always work?
     } catch (hostProblem) {
       throw Panic`internal: eventual send synchronously failed ${hostProblem}`;

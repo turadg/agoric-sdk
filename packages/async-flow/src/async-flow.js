@@ -57,10 +57,11 @@ const AdminAsyncFlowI = M.interface('AsyncFlowAdmin', {
 export const prepareAsyncFlowTools = (outerZone, outerOptions = {}) => {
   const {
     vowTools = prepareVowTools(outerZone),
+    isUpgradeDisconnection,
     makeLogStore = prepareLogStore(outerZone),
     endowmentTools: { prepareEndowment, unwrap } = prepareEndowmentTools(
       outerZone,
-      { vowTools },
+      { vowTools, isUpgradeDisconnection },
     ),
     makeBijection = prepareBijection(outerZone, unwrap),
     panicHandler = err => {

@@ -10,7 +10,7 @@ import {
 import { M, objectMap } from '@endo/patterns';
 import { prepareVowTools, toPassableCap } from '@agoric/vow';
 import { isVow } from '@agoric/vow/src/vow-utils.js';
-import { isUpgradeDisconnection } from '@agoric/internal/src/upgrade-api.js';
+import { isUpgradeDisconnection as isSwingsetUpgradeDisconnection } from '@agoric/internal/src/upgrade-api.js';
 import { PropertyKeyShape } from './type-guards.js';
 
 /**
@@ -63,7 +63,10 @@ export const forwardingMethods = rem => {
  * @param {PreparationOptions} [outerOptions]
  */
 export const prepareEndowmentTools = (outerZone, outerOptions = {}) => {
-  const { vowTools = prepareVowTools(outerZone) } = outerOptions;
+  const {
+    vowTools = prepareVowTools(outerZone),
+    isUpgradeDisconnection = isSwingsetUpgradeDisconnection,
+  } = outerOptions;
   const { makeVowKit } = vowTools;
 
   const functionUnwrapper = outerZone.exo('FunctionUnwrapper', UnwrapperI, {
