@@ -1,6 +1,6 @@
 # Portable checkpoints
 
-An async-flow activation can be exported as a passable *checkpoint* and
+An async-flow activation can be exported as a passable _checkpoint_ and
 restored by replay into a fresh zone, including a `HeapZone` in a new process.
 This needs no SwingSet and no durable zone. It is the same replay mechanism
 that survives vat upgrade, with the host doing persistence that liveslots does
@@ -38,12 +38,12 @@ that identity in its records.
 
 `flow.exportCheckpoint()` returns a hardened copy record:
 
-| Field | Meaning |
-| --- | --- |
-| `format` | `'async-flow-checkpoint@1'`. Restore refuses any other value. |
-| `tag` | The `prepareAsyncFlowKit` tag. Restore refuses a different tag. |
+| Field            | Meaning                                                                 |
+| ---------------- | ----------------------------------------------------------------------- |
+| `format`         | `'async-flow-checkpoint@1'`. Restore refuses any other value.           |
+| `tag`            | The `prepareAsyncFlowKit` tag. Restore refuses a different tag.         |
 | `activationArgs` | The host arguments of the activation. Not reconstructible from the log. |
-| `log` | The whole log, `startGeneration` entries included (see below). |
+| `log`            | The whole log, `startGeneration` entries included (see below).          |
 
 What is **not** in the checkpoint, and why:
 
@@ -210,11 +210,11 @@ the `experimental` compatibility flag and every `--js-*` and `--harmony*` V8
 flag on workerd, and every such V8 flag plus `--experimental-vm-modules` and
 `--experimental-shadow-realm` on Node 26:
 
-| | workerd 1.20261217.1 (V8 16.0) | Node 26.15.1 (V8 14.6) |
-|---|---|---|
+|                                                   | workerd 1.20261217.1 (V8 16.0)                              | Node 26.15.1 (V8 14.6)                                              |
+| ------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------- |
 | `import source` of a JS module, static or dynamic | parses; fails to load ("Source phase import not available") | parses; fails to load ("Source phase import object is not defined") |
-| `ModuleSource`, `AbstractModuleSource` globals | absent | absent |
-| `ShadowRealm` `importValue` and `evaluate` | constructed; both throw "Not supported" | both work |
+| `ModuleSource`, `AbstractModuleSource` globals    | absent                                                      | absent                                                              |
+| `ShadowRealm` `importValue` and `evaluate`        | constructed; both throw "Not supported"                     | both work                                                           |
 
 V8 implements source phase only for Wasm. Even with JavaScript sources, a
 source does not confine by itself: importing it runs it with the host's

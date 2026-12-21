@@ -17,7 +17,10 @@ import { prepareBijection } from '../src/bijection.js';
 import { makeReplayMembraneForTesting } from '../src/replay-membrane.js';
 import { prepareEndowmentTools } from '../src/endowments.js';
 import { prepareBasicAsyncFlowTools } from '../basic.js';
-import { prepareAsyncFlowTools, prepareSwingsetAsyncFlowTools } from '../index.js';
+import {
+  prepareAsyncFlowTools,
+  prepareSwingsetAsyncFlowTools,
+} from '../index.js';
 
 /**
  * A host restart that only a non-SwingSet host knows to retry.
