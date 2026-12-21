@@ -56,8 +56,8 @@ harden(prepareSwingsetVowTools);
 export { prepareSwingsetVowTools as prepareVowTools };
 
 /**
- * `vowTools` that are not durable, but are useful in non-durable clients that
- * need to consume vows from other SwingSet vats.
+ * `vowTools` for heap vows: vows whose lifetime is this heap's. Useful in
+ * non-durable clients that consume vows from other SwingSet vats.
  */
 export const heapVowTools = prepareSwingsetVowTools(makeHeapZone());
 

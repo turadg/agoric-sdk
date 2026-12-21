@@ -1,6 +1,30 @@
 # Vows
 
-Native promises are not compatible with Agoric's durable stores, which means that on the Agoric platform, such promises disconnect their clients when their creator vat is upgraded.  Vows are objects that represent promises that can be stored durably, this package also provides a `when` operator to allow clients to tolerate upgrades of vow-hosting vats, as well as a `watch` operator to subscribe to a vow in a way that survives upgrades of both the creator and subscribing client vats.
+A vow is an eventual result whose lifetime is determined by its host.
+
+The *host* of a vow is whoever holds its state and its resolver: the zone in which `makeVowKit` was called, and the process, vat, or system that keeps that zone. A vow is passable (a tagged record holding a remotable), so it can be stored and sent wherever its host's zone allows, and its holders can wait for it with `when` or `watch`. It stays meaningful for exactly as long as its host keeps it:
+
+| Host | A vow lives as long as |
+| --- | --- |
+| `makeHeapZone()` | the heap that holds it (e.g., one process, or one vat incarnation) |
+| `makeVirtualZone()` | the vat incarnation |
+| `makeDurableZone(baggage)` | the vat, across upgrades |
+| a host that checkpoints and restores (e.g., [async-flow](../async-flow/docs/checkpoints.md)) | the host's own records of it, across processes |
+
+So a heap vow is not a defective durable vow: it is a vow whose host has a short lifetime. Durability is a property of the host, not of vows.
+
+Native promises are different: they cannot be stored, and on the Agoric platform they disconnect their clients when their creator vat is upgraded. Vows let a client tolerate that, because `when` and `watch` advance through a vow chain one step at a time and can retry a step that failed because a host's lifetime ended in a way the host marks as retryable (see "Internals"). `watch` subscribes to a vow in a way that survives upgrades of both the creator and subscribing client vats, when both use durable zones.
+
+### When a host's lifetime ends
+
+What a holder then sees is the host's decision, not the vow's:
+
+- A durable host keeps the vow, so nothing ends.
+- In SwingSet, the default `isRetryableReason` (in `vat.js`) treats an upgrade disconnection, or the first abandoned-object (`'vat terminated'`) rejection, as retryable, and surfaces later ones. So a holder in another vat sees a heap vow of an upgraded vat reject.
+- Within one process, a heap vow and its holders end together. No holder outlives it.
+- A host that restores from a checkpoint rebuilds each vow it can account for under the same stable identity, and must settle any vow it cannot account for, e.g., by rejecting it with its own "host ended" reason. Otherwise holders wait forever.
+
+A vow guarantees one settlement while its host keeps it. It does not promise that the host keeps it.
 
 ## Vow Consumer
 
@@ -43,8 +67,8 @@ const b = await E(w2).something(...args);
 Use the following to create and resolve a vow:
 
 ```js
-// CAVEAT: `heapVow*` uses internal ephemeral promises, so while it is convenient,
-// it cannot be used by upgradable vats.  See "Durability" below:
+// CAVEAT: `heapVowTools` makes heap vows, whose lifetime is that of this heap.
+// In an upgradable vat, they end at upgrade. See "Durability" below:
 import { heapVowE, heapVowTools } from '@agoric/vow';
 const { makeVowKit } = heapVowTools;
 [...]
@@ -57,8 +81,9 @@ resolver.resolve('now you know the answer');
 
 ## Durability
 
-By default, the `@agoric/vow` module allows vows to integrate with Agoric's vat
-upgrade mechanism.  To create vow tools that deal with durable objects:
+Durability comes from the host's zone. By default, the `@agoric/vow` module
+allows vows to integrate with Agoric's vat upgrade mechanism. To create vow
+tools whose vows live as long as the vat:
 
 ```js
 // NOTE: Cannot use `V` as it has non-durable internal state when unwrapping

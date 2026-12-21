@@ -58,7 +58,11 @@ export type VowPayload<T = any> = {
 };
 
 /**
- * Vows are objects that represent promises that can be stored durably.
+ * An eventual result whose lifetime is determined by its host: the zone, and
+ * whoever keeps that zone, in which its kit was made. A heap-zone vow lives as
+ * long as that heap; a durable-zone vow survives upgrade. Like a promise, a
+ * vow settles at most once, but unlike a promise it is passable and can be
+ * stored wherever its host's zone allows.
  */
 export type Vow<T = any> = CopyTagged<'Vow', VowPayload<T>>;
 
