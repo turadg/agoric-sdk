@@ -76,13 +76,19 @@ workerdTest('activations sharing vows and outcomes, in workerd', async t => {
   t.deepEqual(state.outcome, { status: 'fulfilled', value: 'S|SR|T|true' });
 });
 
-workerdTest('guests are confined: Compartments evaluate at startup only', async t => {
-  const { atStartup, atRequest } = await probeWorkerdEvaluation(
-    /** @type {string} */ (WORKERD),
-  );
-  t.deepEqual(atStartup, { guestSeesFetch: 'undefined', compartmentEvaluate: 2 });
-  t.regex(
-    atRequest.compartmentEvaluate,
-    /^EvalError: Code generation from strings disallowed/,
-  );
-});
+workerdTest(
+  'guests are confined: Compartments evaluate at startup only',
+  async t => {
+    const { atStartup, atRequest } = await probeWorkerdEvaluation(
+      /** @type {string} */ (WORKERD),
+    );
+    t.deepEqual(atStartup, {
+      guestSeesFetch: 'undefined',
+      compartmentEvaluate: 2,
+    });
+    t.regex(
+      atRequest.compartmentEvaluate,
+      /^EvalError: Code generation from strings disallowed/,
+    );
+  },
+);

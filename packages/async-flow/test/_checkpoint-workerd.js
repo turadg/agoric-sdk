@@ -171,10 +171,10 @@ const requestOnce = async (workerd, dir, query, body) => {
         reject(Error(`workerd exited ${code} before listening:\n${output}`)),
       );
     });
-    const response = await fetch(
-      `http://127.0.0.1:${port}/?${query}`,
-      { method: 'POST', body: JSON.stringify(body) },
-    );
+    const response = await fetch(`http://127.0.0.1:${port}/?${query}`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
     const text = await response.text();
     try {
       return JSON.parse(text);
