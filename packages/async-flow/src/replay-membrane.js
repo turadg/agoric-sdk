@@ -213,6 +213,11 @@ export const makeReplayMembraneForTesting = ({
     `,
         );
         outcome = /** @type {Outcome} */ (nestInterpreter(callIndex));
+        // A log that ends between a `checkCall` and its `doReturn` or
+        // `doThrow` does not say whether or how the host call completed.
+        // It must not be reported to the guest as an ordinary outcome.
+        outcome !== undefined ||
+          Fail`replay log ended inside call ${q(callIndex)}`;
       } else {
         const entry = guestToHost(guestEntry);
         log.pushEntry(entry);
@@ -383,6 +388,8 @@ export const makeReplayMembraneForTesting = ({
             );
           }
           outcome = /** @type {Outcome} */ (nestInterpreter(callIndex));
+          outcome !== undefined ||
+            Fail`replay log ended inside send ${q(callIndex)}`;
         } else {
           const entry = guestToHost(guestEntry);
           log.pushEntry(entry);
