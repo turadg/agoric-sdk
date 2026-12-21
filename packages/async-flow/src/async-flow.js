@@ -1,6 +1,6 @@
 import { annotateError, Fail, makeError, q, X } from '@endo/errors';
 import { E } from '@endo/eventual-send';
-import { M } from '@endo/patterns';
+import { M, mustMatch } from '@endo/patterns';
 import { makeScalarWeakMapStore } from '@agoric/store';
 import { PromiseWatcherI } from '@agoric/base-zone';
 import { prepareVowTools, toPassableCap, VowShape } from '@agoric/vow';
@@ -8,13 +8,19 @@ import { makeReplayMembrane } from './replay-membrane.js';
 import { prepareLogStore } from './log-store.js';
 import { prepareBijection } from './bijection.js';
 import { prepareEndowmentTools } from './endowments.js';
-import { LogEntryShape, FlowStateShape } from './type-guards.js';
+import {
+  LogEntryShape,
+  FlowStateShape,
+  FlowCheckpointShape,
+  FLOW_CHECKPOINT_FORMAT,
+} from './type-guards.js';
+import { assertCompleteLog } from './checkpoint.js';
 
 /**
  * @import {WeakMapStore, MapStore} from '@agoric/store'
  * @import {Zone} from '@agoric/base-zone'
  * @import {Vow} from '@agoric/vow'
- * @import {FlowState, GuestAsyncFunc, HostAsyncFuncWrapper, HostOf, PreparationOptions} from '../src/types.js'
+ * @import {FlowCheckpoint, FlowState, GuestAsyncFunc, HostAsyncFuncWrapper, HostOf, LogEntry, PreparationOptions} from '../src/types.js'
  * @import {ReplayMembrane} from '../src/replay-membrane.js'
  */
 
@@ -27,6 +33,7 @@ const AsyncFlowIKit = harden({
     wake: M.call().returns(),
     getOutcome: M.call().returns(VowShape),
     dump: M.call().returns(M.arrayOf(LogEntryShape)),
+    exportCheckpoint: M.call().returns(FlowCheckpointShape),
     getOptFatalProblem: M.call().returns(M.opt(M.error())),
   }),
   admin: M.interface('FlowAdmin', {
@@ -83,6 +90,15 @@ export const prepareAsyncFlowTools = (outerZone, outerOptions = {}) => {
   const deleteMembrane = flow => membraneMap.delete(flow);
 
   /**
+   * From each `makeAsyncFlowKit` to the function that restores an activation
+   * of the same guest function from a checkpoint. Ephemeral, like the
+   * `makeAsyncFlowKit` functions themselves.
+   *
+   * @type {WeakMap<Function, (checkpoint: FlowCheckpoint) => any>}
+   */
+  const restorers = new WeakMap();
+
+  /**
    * So we can give out wrapper functions easily and recover flow objects
    * for their activations later.
    */
@@ -108,9 +124,17 @@ export const prepareAsyncFlowTools = (outerZone, outerOptions = {}) => {
     const internalMakeAsyncFlowKit = zone.exoClassKit(
       tag,
       AsyncFlowIKit,
-      activationArgs => {
+      /**
+       * @param {any[]} activationArgs
+       * @param {LogEntry[]} [initialLog] only when restoring a checkpoint
+       */
+      (activationArgs, initialLog = undefined) => {
         harden(activationArgs);
-        const log = makeLogStore();
+        const log =
+          initialLog === undefined ? makeLogStore() : makeLogStore(initialLog);
+        initialLog === undefined ||
+          log.getLength() === initialLog.length ||
+          Fail`makeLogStore must store the checkpoint's log entries`;
         const bijection = makeBijection();
 
         return {
@@ -377,6 +401,34 @@ export const prepareAsyncFlowTools = (outerZone, outerOptions = {}) => {
 
             return log.dump();
           },
+          /**
+           * Return a passable snapshot of this activation, from which
+           * `restoreAsyncFlowKit` can make an equivalent activation, e.g.,
+           * in another process with a fresh zone.
+           *
+           * This does not stop this activation. Unless the host prevents it
+           * from running further (e.g., by terminating the process in the
+           * same turn), it and the restored activation can both act.
+           *
+           * @returns {FlowCheckpoint}
+           */
+          exportCheckpoint() {
+            const { state, facets } = this;
+            const { activationArgs, log } = state;
+            const flowState = facets.flow.getFlowState();
+            flowState === 'Running' ||
+              flowState === 'Replaying' ||
+              flowState === 'Sleeping' ||
+              Fail`Cannot export a checkpoint of a ${q(flowState)} flow`;
+            const entries = /** @type {LogEntry[]} */ (log.dumpUnfiltered());
+            assertCompleteLog(entries);
+            return harden({
+              format: FLOW_CHECKPOINT_FORMAT,
+              tag,
+              activationArgs,
+              log: entries,
+            });
+          },
           getOptFatalProblem() {
             const { facets } = this;
             const { flow } = facets;
@@ -470,8 +522,12 @@ export const prepareAsyncFlowTools = (outerZone, outerOptions = {}) => {
         },
       },
     );
-    const makeAsyncFlowKit = activationArgs => {
-      const asyncFlowKit = internalMakeAsyncFlowKit(activationArgs);
+    /**
+     * @param {any[]} activationArgs
+     * @param {LogEntry[]} [initialLog]
+     */
+    const initAsyncFlowKit = (activationArgs, initialLog = undefined) => {
+      const asyncFlowKit = internalMakeAsyncFlowKit(activationArgs, initialLog);
       const { flow } = asyncFlowKit;
 
       const vow = /** @type {Vow} */ (flow.getOutcome());
@@ -479,7 +535,25 @@ export const prepareAsyncFlowTools = (outerZone, outerOptions = {}) => {
       flow.restart();
       return asyncFlowKit;
     };
-    return harden(makeAsyncFlowKit);
+    /** @param {any[]} activationArgs */
+    const makeAsyncFlowKit = activationArgs => initAsyncFlowKit(activationArgs);
+    harden(makeAsyncFlowKit);
+
+    restorers.set(
+      makeAsyncFlowKit,
+      /** @param {FlowCheckpoint} checkpoint */
+      checkpoint => {
+        mustMatch(checkpoint, FlowCheckpointShape, 'checkpoint');
+        const { format, tag: checkpointTag, activationArgs, log } = checkpoint;
+        format === FLOW_CHECKPOINT_FORMAT ||
+          Fail`Unsupported checkpoint format ${q(format)}; expected ${q(FLOW_CHECKPOINT_FORMAT)}`;
+        checkpointTag === tag ||
+          Fail`Checkpoint of ${q(checkpointTag)} cannot restore ${q(tag)}`;
+        assertCompleteLog(log);
+        return initAsyncFlowKit(activationArgs, log);
+      },
+    );
+    return makeAsyncFlowKit;
   };
 
   /**
@@ -506,6 +580,28 @@ export const prepareAsyncFlowTools = (outerZone, outerOptions = {}) => {
       length: { value: guestFunc.length },
     });
     return harden(wrapperFunc);
+  };
+
+  /**
+   * Make a new activation that resumes from `checkpoint` by replaying its
+   * log, without calling the host for any call that the log records.
+   *
+   * The new activation has a fresh outcome vow, flow, and membrane. The host
+   * must already have reconstructed every capability and vow in the
+   * checkpoint, and must afterwards deliver every settlement it knows of for
+   * those vows, including any that the log already records.
+   *
+   * @template {(activationArgs: any[]) => any} K
+   * @param {K} makeAsyncFlowKit from `prepareAsyncFlowKit` for the same tag
+   *   and a replay-compatible guest function
+   * @param {FlowCheckpoint} checkpoint from `flow.exportCheckpoint()`
+   * @returns {ReturnType<K>}
+   */
+  const restoreAsyncFlowKit = (makeAsyncFlowKit, checkpoint) => {
+    const restore =
+      restorers.get(makeAsyncFlowKit) ||
+      Fail`Not from prepareAsyncFlowKit of these tools: ${makeAsyncFlowKit}`;
+    return restore(checkpoint);
   };
 
   const adminAsyncFlow =
@@ -540,6 +636,7 @@ export const prepareAsyncFlowTools = (outerZone, outerOptions = {}) => {
 
   return harden({
     prepareAsyncFlowKit,
+    restoreAsyncFlowKit,
     asyncFlow,
     adminAsyncFlow,
     allWokenP,

@@ -95,7 +95,12 @@ export const prepareLogStore = zone => {
   return zone.exoClass(
     'LogStore',
     LogStoreI,
-    () => {
+    /**
+     * @param {LogEntry[]} [initialEntries] entries to replay, e.g., from a
+     *   checkpoint. They are stored as-is, including any `startGeneration`
+     *   entries, so no new `startGeneration` entry precedes them.
+     */
+    (initialEntries = []) => {
       /**
        * Really used to emulate a zone-storable vector, i.e., what in
        * conventional JS you'd use a mutable array for, where you mutate
@@ -107,6 +112,9 @@ export const prepareLogStore = zone => {
         keyShape: M.number(),
         valueShape: LogEntryShape,
       });
+      for (const [i, entry] of initialEntries.entries()) {
+        mapStore.init(i, entry);
+      }
       return {
         mapStore,
       };

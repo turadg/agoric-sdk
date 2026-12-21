@@ -67,3 +67,17 @@ export const LogEntryShape = M.or(
   // ['checkReturn', M.number(), M.any()],
   // ['checkThrow', M.number(), M.any()],
 );
+
+/**
+ * The only checkpoint format this version of async-flow produces or accepts.
+ * Bump it whenever the meaning of an exported checkpoint changes, e.g., a new
+ * log entry kind or a change to how `callIndex` is assigned.
+ */
+export const FLOW_CHECKPOINT_FORMAT = 'async-flow-checkpoint@1';
+
+export const FlowCheckpointShape = harden({
+  format: M.string(),
+  tag: M.string(),
+  activationArgs: M.arrayOf(M.any()),
+  log: M.arrayOf(LogEntryShape),
+});

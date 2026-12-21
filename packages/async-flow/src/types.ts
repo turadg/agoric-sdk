@@ -124,7 +124,11 @@ export type HostArgs<GA extends any[]> = { [K in keyof GA]: HostOf<GA[K]> };
 
 export type PreparationOptions = {
   vowTools?: VowTools;
-  makeLogStore?: (() => LogStore) | undefined;
+  /**
+   * When given `initialEntries`, the new log must contain exactly those
+   * entries, in order. Restoring from a checkpoint relies on this.
+   */
+  makeLogStore?: ((initialEntries?: LogEntry[]) => LogStore) | undefined;
   makeBijection?: (() => Bijection) | undefined;
   endowmentTools?: EndowmentTools;
   panicHandler?: (e: any) => void;
@@ -242,3 +246,21 @@ export type FutureLogEntry =
     ]
   | [op: 'checkReturn', callIndex: number, result: Host]
   | [op: 'checkThrow', callIndex: number, problem: Host];
+
+/**
+ * A portable snapshot of one activation, from `flow.exportCheckpoint()`.
+ *
+ * It is a pure passable. Its host capabilities (remotables and vows inside
+ * `activationArgs` and `log`) have no meaning outside the process that
+ * exported it; the host that serializes it must name them with stable
+ * identifiers and reconstruct them before `restoreAsyncFlowKit`.
+ */
+export type FlowCheckpoint = {
+  /** Currently always `'async-flow-checkpoint@1'`. */
+  format: string;
+  /** The `tag` of the `prepareAsyncFlowKit` that made the activation. */
+  tag: string;
+  activationArgs: Host[];
+  /** The complete log, including `startGeneration` entries. */
+  log: LogEntry[];
+};
