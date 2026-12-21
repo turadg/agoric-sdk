@@ -25,7 +25,14 @@ redeliverKnownSettlements();
 ```
 
 `test/checkpoint-fresh-process.test.js` runs these steps in separate Node
-processes; `test/_checkpoint-world.js` is a reference host.
+processes, and `test/checkpoint-workerd.test.js` runs them in separate workerd
+processes. `test/_checkpoint-world.js` is a reference host.
+
+A checkpoint relies on the [vow](../../vow/README.md) definition: a vow is an
+eventual result whose lifetime is determined by its host. A restored heap vow
+is not a copy of the old one. It is the same logical result, rebuilt by the
+host under the same stable identity, and it lives as long as the host keeps
+that identity in its records.
 
 ## Contents
 
@@ -45,7 +52,11 @@ What is **not** in the checkpoint, and why:
   object is re-derived from `activationArgs` and the log in the same order.
 - **Outcome vow.** Restore makes a new one. The guest never sees its own
   outcome, so replay does not depend on it. A host that gave the old outcome
-  vow to others can give each of them a vow it resolves to the new one.
+  vow to another activation names it with a stable ID. On restore, it rebuilds
+  the vow as a new one that it resolves to the restored activation's outcome,
+  or to the outcome its records hold if that activation already completed.
+  Both are tested, and identity is preserved: the waiter sees one vow for
+  both references.
 - **Pending microtasks and settlement order.** The log records the order in
   which settlements reached the guest; replay delivers them in that order and
   re-runs the guest's reactions. Nothing runnable needs saving.
@@ -86,6 +97,23 @@ A `Done` or `Failed` flow cannot be exported. Completion is reported through
 the outcome vow. Cancellation is not supported. A host abandons an activation
 by never restoring it. In one process, `admin.panic(err)` on the kit stops the
 activation, but `adminAsyncFlow.wakeAll()` restarts failed flows.
+
+### Several activations
+
+One host can checkpoint several activations together by serializing all of
+their checkpoints with one marshal call, so one slot table names everything
+they share. A vow shared by two activations becomes one vow again after
+restore, and one settlement wakes both (tested). A completed activation is
+left out; its outcome lives in the host's records.
+
+### Repeated restoration
+
+Restoring one checkpoint twice, into two independent heaps, forks the
+activation. Both replays are identical and make no calls. After that, each
+fork acts on its own, e.g., both publish (tested). Nothing in the checkpoint
+can prevent this. A host that wants one continuation must ensure that only
+one restore happens, e.g., with a lease or by deleting the checkpoint
+atomically.
 
 ### Fencing
 
@@ -140,6 +168,37 @@ effects:
   should be a vow the host settles only after reconciling with the external
   system, not a synchronous host return.
 
+## Eventual sends
+
+The membrane can log guest eventual sends (`E(x).m()`), though async-flow does
+not yet let guests use them. Their log entries (`checkSend`, `checkSendOnly`)
+pass the completeness check, and they replay in a fresh zone without being
+sent again (tested at the membrane level). But the result of an eventual send
+is a vow that the membrane makes, not the host, so the host has no stable
+identity for it. A host that only names what it created cannot serialize such
+a log (tested). One that mints identities for these vows can, but in the new
+process nothing can settle a send result that was still pending: the message
+and its reply belonged to the old process. The restoring host must settle such
+a vow itself, e.g., reject it as ended, which the guest then observes (tested).
+Supporting eventual sends in portable checkpoints needs host-assigned
+identities for send results, and a reconciliation step for sends whose
+delivery is uncertain.
+
+## Hosts
+
+The tests run each phase in a fresh Node process and in a fresh workerd
+process (`WORKERD=/path/to/workerd yarn ava test/checkpoint-workerd.test.js`).
+SES lockdown, HeapZone, vow tools, async-flow and marshal all work in workerd
+without changes. Two things differ:
+
+- workerd forbids evaluating code from strings, so
+  `new Compartment().evaluate(...)` fails. Guests must be bundled as module
+  functions. That means a guest is closed by construction and review, not
+  confined by a Compartment.
+- The host fences by responding and then having its process killed, rather
+  than by exiting. Until then, the reference host makes its capabilities throw
+  if called, so a late effect would be visible.
+
 ## Errors
 
 The guest gets an error from the host with the original `name` (so
@@ -161,11 +220,10 @@ slot naming are separate host-side versions.
 
 - No supported way to fence or retire an exported activation in-process.
 - No check that a restored capability matches more than its interface.
-- A checkpoint of one activation only. Restoring flows that share vows needs
-  the host to share one slot table across them, which these tests do not
-  cover.
-- Guest eventual-send (`E(...)`) is not supported by the membrane, so
-  `checkSend` and `checkSendOnly` were validated structurally but not
-  exercised.
+- Several activations are checkpointed by the host, not by async-flow. There
+  is no atomic multi-activation export.
+- Eventual-send results have no host identity (see "Eventual sends").
+- No guest confinement in hosts that forbid string evaluation, such as
+  workerd.
 - Restore needs `prepareAsyncFlowKit`. The `asyncFlow` wrapper does not expose
   the maker.
