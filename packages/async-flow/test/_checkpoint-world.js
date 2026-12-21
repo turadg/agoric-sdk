@@ -25,7 +25,7 @@ import { getInterfaceOf } from '@endo/pass-style';
 import { makeHeapZone } from '@agoric/base-zone/heap.js';
 import { prepareBasicVowTools } from '@agoric/vow/src/tools.js';
 import { toPassableCap } from '@agoric/vow/src/vow-utils.js';
-import { prepareAsyncFlowTools } from '../src/async-flow.js';
+import { prepareBasicAsyncFlowTools as prepareAsyncFlowTools } from '../basic.js';
 
 /**
  * @import {Passable} from '@endo/pass-style'

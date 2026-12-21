@@ -8,7 +8,7 @@ import { Far } from '@endo/pass-style';
 import { makeHeapZone } from '@agoric/zone/heap.js';
 import { makeDurableZone } from '@agoric/zone/durable.js';
 import { prepareVowTools, toPassableCap } from '@agoric/vow';
-import { prepareAsyncFlowTools } from '../src/async-flow.js';
+import { prepareAsyncFlowTools } from '../index.js';
 import { prepareLogStore } from '../src/log-store.js';
 import { prepareBijection } from '../src/bijection.js';
 import { makeReplayMembraneForTesting } from '../src/replay-membrane.js';

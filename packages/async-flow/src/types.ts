@@ -125,15 +125,16 @@ export type HostArgs<GA extends any[]> = { [K in keyof GA]: HostOf<GA[K]> };
 export type PreparationOptions = {
   /**
    * The host's vow tools. The membrane's eventual sends shorten vows with
-   * their `when`, so it follows their retry policy. Defaults to the SwingSet
-   * flavor from `@agoric/vow`.
+   * their `when`, so it follows their retry policy. Defaults to
+   * `prepareBasicVowTools`, which retries nothing, or under `vat.js` to the
+   * SwingSet flavor from `@agoric/vow`.
    */
   vowTools?: VowTools;
   /**
    * Whether a promise endowment's rejection means only that its host went
    * away, so that the next incarnation supplies a fresh promise. Such a
-   * rejection leaves the endowment's vow pending. Defaults to SwingSet's
-   * upgrade disconnection.
+   * rejection leaves the endowment's vow pending. Defaults to never, or under
+   * `vat.js` to SwingSet's upgrade disconnection.
    */
   isUpgradeDisconnection?: ((reason: unknown) => boolean) | undefined;
   /**

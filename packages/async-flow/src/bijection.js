@@ -1,7 +1,7 @@
 import { b, Fail } from '@endo/errors';
 import { M } from '@endo/patterns';
 import { Far, isPassable } from '@endo/pass-style';
-import { toPassableCap } from '@agoric/vow';
+import { toPassableCap } from '@agoric/vow/src/vow-utils.js';
 import { makeEphemera } from './ephemera.js';
 
 /**

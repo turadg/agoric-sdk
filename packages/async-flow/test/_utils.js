@@ -1,4 +1,4 @@
-import { prepareAsyncFlowTools } from '../src/async-flow.js';
+import { prepareAsyncFlowTools } from '../index.js';
 
 /**
  * @import {Zone} from '@agoric/base-zone';

@@ -18,7 +18,9 @@
     "lint:types": "yarn run -T tsgo --tsBuildInfoFile tsconfig.tsgo.tsbuildinfo"
   },
   "exports": {
-    ".": "./index.js"
+    ".": "./index.js",
+    "./basic.js": "./basic.js",
+    "./vat.js": "./vat.js"
   },
   "keywords": [],
   "author": "Agoric",

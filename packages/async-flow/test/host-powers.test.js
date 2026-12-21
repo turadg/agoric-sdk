@@ -7,12 +7,17 @@ import { Far, makeTagged } from '@endo/pass-style';
 import { prepareVowTools } from '@agoric/vow';
 import { prepareBasicVowTools } from '@agoric/vow/src/tools.js';
 import { makeHeapZone } from '@agoric/zone/heap.js';
-import { makeUpgradeDisconnection } from '@agoric/internal/src/upgrade-api.js';
+import {
+  isUpgradeDisconnection,
+  makeUpgradeDisconnection,
+} from '@agoric/internal/src/upgrade-api.js';
 
 import { prepareLogStore } from '../src/log-store.js';
 import { prepareBijection } from '../src/bijection.js';
 import { makeReplayMembraneForTesting } from '../src/replay-membrane.js';
 import { prepareEndowmentTools } from '../src/endowments.js';
+import { prepareBasicAsyncFlowTools } from '../basic.js';
+import { prepareAsyncFlowTools, prepareSwingsetAsyncFlowTools } from '../index.js';
 
 /**
  * A host restart that only a non-SwingSet host knows to retry.
@@ -121,12 +126,36 @@ test('promise endowment: injected disconnection leaves the vow pending', async t
   );
 });
 
-test('promise endowment: SwingSet disconnection by default', async t => {
+test('promise endowment: no disconnection by default', async t => {
   t.is(await rejectEndowment(hostRestart()), 'rejected: host restarted');
   t.is(
     await rejectEndowment(
       /** @type {any} */ (makeUpgradeDisconnection('upgraded', 1)),
     ),
+    'rejected: upgraded',
+  );
+});
+
+test('promise endowment: SwingSet disconnection when injected', async t => {
+  const options = { isUpgradeDisconnection };
+  t.is(
+    await rejectEndowment(hostRestart(), options),
+    'rejected: host restarted',
+  );
+  t.is(
+    await rejectEndowment(
+      /** @type {any} */ (makeUpgradeDisconnection('upgraded', 1)),
+      options,
+    ),
     'pending',
   );
+});
+
+test('vat.js supplies the SwingSet defaults; basic.js has none', async t => {
+  const zone = makeHeapZone();
+  const vatTools = prepareSwingsetAsyncFlowTools(zone);
+  const basicTools = prepareBasicAsyncFlowTools(makeHeapZone());
+  t.is(typeof vatTools.asyncFlow, 'function');
+  t.is(typeof basicTools.asyncFlow, 'function');
+  t.is(prepareAsyncFlowTools, prepareSwingsetAsyncFlowTools);
 });

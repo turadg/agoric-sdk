@@ -1,5 +1,5 @@
 import { M } from '@endo/patterns';
-import { VowShape } from '@agoric/vow';
+import { VowShape } from '@agoric/vow/src/vow-utils.js';
 
 export const FlowStateShape = M.or(
   'Running',

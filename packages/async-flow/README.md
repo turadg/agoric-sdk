@@ -30,6 +30,8 @@ with async functions that reproduce the original's logged behavior. In these lat
 
 Outside SwingSet, an activation can instead be exported as a portable checkpoint and restored by replay in a fresh zone, e.g., in another process. See [docs/checkpoints.md](./docs/checkpoints.md) for what the host must provide.
 
+`@agoric/async-flow` defaults to SwingSet's vow retry and upgrade-disconnection policy. `@agoric/async-flow/basic.js` exports `prepareBasicAsyncFlowTools`, which loads no SwingSet code and takes those policies as options.
+
 ---
 
 > [!IMPORTANT]

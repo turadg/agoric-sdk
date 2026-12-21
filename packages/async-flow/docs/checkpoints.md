@@ -213,7 +213,10 @@ without changes. Two things differ:
 
 ### Host powers
 
-A host that is not SwingSet passes its own powers to `prepareAsyncFlowTools`:
+A host that is not SwingSet imports `prepareBasicAsyncFlowTools` from
+`@agoric/async-flow/basic.js`, which loads no SwingSet code
+(`test/entry-points.test.js` checks the module graph). Its defaults retry
+nothing, and treat every rejection as real. A host passes its own powers:
 
 - `vowTools`, for example from `prepareBasicVowTools` with the host's own
   `isRetryableReason`. The membrane's eventual sends shorten vows with this
@@ -221,13 +224,12 @@ A host that is not SwingSet passes its own powers to `prepareAsyncFlowTools`:
   applies SwingSet's retry policy whatever the host's is.
 - `isUpgradeDisconnection`, which decides whether a rejected promise
   endowment means only that its host went away (the vow stays pending for
-  the next incarnation's promise) or a real rejection. It defaults to
-  SwingSet's upgrade disconnection.
+  the next incarnation's promise) or a real rejection.
 
-`test/host-powers.test.js` covers both, and fails without them. The reference
-checkpoint host uses `prepareBasicVowTools` and `isUpgradeDisconnection: () =>
-false`. The SwingSet defaults are still imported as defaults, so importing
-async-flow still loads `@agoric/vow/vat.js` and `@agoric/internal`.
+`@agoric/async-flow` (and `@agoric/async-flow/vat.js`) export
+`prepareAsyncFlowTools` with SwingSet's defaults for both, as before.
+`test/host-powers.test.js` covers both powers. The reference checkpoint host
+uses `basic.js` with `prepareBasicVowTools`.
 
 ## Errors
 
@@ -256,6 +258,5 @@ slot naming are separate host-side versions.
 - No guest confinement in hosts that forbid string evaluation, such as
   workerd. That waits on JavaScript source-phase imports in V8 and on native
   sources in the SES shim (see "Hosts").
-- The SwingSet defaults are injectable but still imported.
 - Restore needs `prepareAsyncFlowKit`. The `asyncFlow` wrapper does not expose
   the maker.

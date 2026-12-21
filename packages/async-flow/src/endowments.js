@@ -8,9 +8,8 @@ import {
   Far,
 } from '@endo/pass-style';
 import { M, objectMap } from '@endo/patterns';
-import { prepareVowTools, toPassableCap } from '@agoric/vow';
-import { isVow } from '@agoric/vow/src/vow-utils.js';
-import { isUpgradeDisconnection as isSwingsetUpgradeDisconnection } from '@agoric/internal/src/upgrade-api.js';
+import { prepareBasicVowTools } from '@agoric/vow/src/tools.js';
+import { isVow, toPassableCap } from '@agoric/vow/src/vow-utils.js';
 import { PropertyKeyShape } from './type-guards.js';
 
 /**
@@ -64,8 +63,8 @@ export const forwardingMethods = rem => {
  */
 export const prepareEndowmentTools = (outerZone, outerOptions = {}) => {
   const {
-    vowTools = prepareVowTools(outerZone),
-    isUpgradeDisconnection = isSwingsetUpgradeDisconnection,
+    vowTools = prepareBasicVowTools(outerZone),
+    isUpgradeDisconnection = () => false,
   } = outerOptions;
   const { makeVowKit } = vowTools;
 

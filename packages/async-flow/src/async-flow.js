@@ -3,7 +3,8 @@ import { E } from '@endo/eventual-send';
 import { M, mustMatch } from '@endo/patterns';
 import { makeScalarWeakMapStore } from '@agoric/store';
 import { PromiseWatcherI } from '@agoric/base-zone';
-import { prepareVowTools, toPassableCap, VowShape } from '@agoric/vow';
+import { prepareBasicVowTools } from '@agoric/vow/src/tools.js';
+import { toPassableCap, VowShape } from '@agoric/vow/src/vow-utils.js';
 import { makeReplayMembrane } from './replay-membrane.js';
 import { prepareLogStore } from './log-store.js';
 import { prepareBijection } from './bijection.js';
@@ -51,12 +52,17 @@ const AdminAsyncFlowI = M.interface('AsyncFlowAdmin', {
 });
 
 /**
+ * Prepare async-flow tools with no SwingSet dependencies. By default its vows
+ * are never retried and a rejected promise endowment is a real rejection. For
+ * the SwingSet defaults, use `prepareAsyncFlowTools` from `@agoric/async-flow`
+ * (or `@agoric/async-flow/vat.js`).
+ *
  * @param {Zone} outerZone
  * @param {PreparationOptions} [outerOptions]
  */
-export const prepareAsyncFlowTools = (outerZone, outerOptions = {}) => {
+export const prepareBasicAsyncFlowTools = (outerZone, outerOptions = {}) => {
   const {
-    vowTools = prepareVowTools(outerZone),
+    vowTools = prepareBasicVowTools(outerZone),
     isUpgradeDisconnection,
     makeLogStore = prepareLogStore(outerZone),
     endowmentTools: { prepareEndowment, unwrap } = prepareEndowmentTools(
@@ -644,10 +650,10 @@ export const prepareAsyncFlowTools = (outerZone, outerOptions = {}) => {
     prepareEndowment,
   });
 };
-harden(prepareAsyncFlowTools);
+harden(prepareBasicAsyncFlowTools);
 
 /**
- * @typedef {ReturnType<typeof prepareAsyncFlowTools>} AsyncFlowTools
+ * @typedef {ReturnType<typeof prepareBasicAsyncFlowTools>} AsyncFlowTools
  */
 
 /**
