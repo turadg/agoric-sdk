@@ -47,6 +47,8 @@ import { prepareAsyncFlowTools } from '../src/async-flow.js';
  * @property {number} nextOp
  * @property {number} nextSettledSeq
  * @property {Record<string, any>} effects host-defined durable effect data
+ * @property {Record<string, { status: string, value: any }>} [outcomes]
+ *   settled activation outcomes, by activation name
  */
 
 /** @returns {ExternalRecords} */
@@ -56,6 +58,7 @@ export const makeExternalRecords = () => ({
   nextOp: 1,
   nextSettledSeq: 1,
   effects: {},
+  outcomes: {},
 });
 
 /**
@@ -72,7 +75,20 @@ export const makeExternalRecords = () => ({
  * @property {string} guestSource an async function expression
  * @property {(host: HostKit) => Record<string, any>} makeCaps
  *   make fresh host capabilities. The same names in every process.
- * @property {(caps: Record<string, any>) => any[]} activationArgs
+ * @property {(caps: Record<string, any>) => any[]} [activationArgs]
+ *   for a scenario with one activation
+ * @property {ActivationSpec[]} [activations] for a scenario with several,
+ *   started and restored in this order. The last one is the result.
+ */
+
+/**
+ * @typedef {object} ActivationSpec
+ * @property {string} name also names its outcome vow's slot,
+ *   `vow:outcome:<name>`
+ * @property {string} tag
+ * @property {string} guestSource
+ * @property {(caps: Record<string, any>, outcomes: Record<string, any>)
+ *   => any[]} args `outcomes` holds earlier activations' outcome vows
  */
 
 const marshalOptions = /** @type {const} */ ({
@@ -90,6 +106,9 @@ const marshalOptions = /** @type {const} */ ({
  *   first slot as the second, to model a host that gets it wrong
  * @param {boolean} [opts.checkIface] reject reconstructions whose interface
  *   differs from the one recorded in the checkpoint (default true)
+ * @param {Record<string, Function>} [opts.guestFuncs] guests by tag, used
+ *   instead of evaluating `guestSource`, for hosts that forbid evaluating
+ *   strings (workerd)
  */
 export const makeCheckpointWorld = ({
   scenario,
@@ -97,6 +116,7 @@ export const makeCheckpointWorld = ({
   guestSource = scenario.guestSource,
   slotOverrides = {},
   checkIface = true,
+  guestFuncs = {},
 }) => {
   const zone = makeHeapZone('checkpointWorld');
   const vowTools = prepareVowTools(zone);
@@ -119,6 +139,13 @@ export const makeCheckpointWorld = ({
   const resolvers = new Map();
   /** opIds whose vows exist in this world, in creation order */
   const liveOps = [];
+  /**
+   * Outcome vows of activations from a previous process, rebuilt as
+   * forwarders: activation name -> resolver.
+   *
+   * @type {Map<string, VowKit['resolver']>}
+   */
+  const outcomeForwarders = new Map();
 
   const register = (slot, val) => {
     !slotToVal.has(slot) || Fail`slot ${q(slot)} registered twice`;
@@ -137,14 +164,23 @@ export const makeCheckpointWorld = ({
     return vow;
   };
 
+  // Set when this world's process is considered ended. A host capability
+  // used afterwards would be an effect the next process cannot know of.
+  let fenced = false;
+  const assertNotFenced = method => {
+    !fenced || Fail`${q(method)} called after this world was fenced`;
+  };
+
   // Not hardened: `records` must stay mutable.
   /** @type {HostKit} */
   const hostKit = {
     records,
     count: method => {
+      assertNotFenced(method);
       records.invocations[method] = (records.invocations[method] || 0) + 1;
     },
     startOp: (method, args) => {
+      assertNotFenced(method);
       const opId = `op${records.nextOp}`;
       records.nextOp += 1;
       records.ops[opId] = { method, args, status: 'pending' };
@@ -163,7 +199,18 @@ export const makeCheckpointWorld = ({
   const convertSlotToVal = (slot, iface) => {
     const wanted = slotOverrides[slot] ?? slot;
     let val = slotToVal.get(wanted);
-    if (val === undefined && wanted.startsWith('vow:')) {
+    if (val === undefined && wanted.startsWith('vow:outcome:')) {
+      // Another activation's outcome. The restored activation will have a
+      // new outcome vow, so stand in for the old one with a vow that this
+      // host resolves to it (or to the recorded outcome).
+      const name = wanted.slice('vow:outcome:'.length);
+      activationSpecs.some(spec => spec.name === name) ||
+        Fail`unknown activation ${q(name)}`;
+      const { vow, resolver } = vowTools.makeVowKit();
+      register(wanted, toPassableCap(vow));
+      outcomeForwarders.set(name, resolver);
+      val = slotToVal.get(wanted);
+    } else if (val === undefined && wanted.startsWith('vow:')) {
       const opId = wanted.slice('vow:'.length);
       records.ops[opId] || Fail`unknown external operation ${q(opId)}`;
       makeOpVow(opId);
@@ -184,19 +231,70 @@ export const makeCheckpointWorld = ({
     marshalOptions,
   );
 
-  // ////////////////////////////// the guest /////////////////////////////////
+  // ////////////////////////////// the guests ////////////////////////////////
+
+  /** @type {ActivationSpec[]} */
+  const activationSpecs = scenario.activations ?? [
+    {
+      name: 'main',
+      tag: scenario.tag,
+      guestSource,
+      args: c => /** @type {any} */ (scenario.activationArgs)(c),
+    },
+  ];
+  const resultName = activationSpecs[activationSpecs.length - 1].name;
 
   // A closed guest: only the intrinsics of a fresh Compartment, plus what
   // the host passes in as activation arguments.
-  const guestFunc = new Compartment().evaluate(guestSource);
-  const makeKit = tools.prepareAsyncFlowKit(zone, scenario.tag, guestFunc);
+  const makeKits = new Map(
+    activationSpecs.map(spec => [
+      spec.name,
+      tools.prepareAsyncFlowKit(
+        zone,
+        spec.tag,
+        /** @type {any} */ (guestFuncs[spec.tag]) ??
+          new Compartment().evaluate(spec.guestSource),
+      ),
+    ]),
+  );
 
-  /** @type {any} */
-  let flow;
+  /** @type {Map<string, any>} activation name -> flow */
+  const flows = new Map();
+
+  /**
+   * Record an activation's outcome externally when it settles, as a host
+   * that hands outcomes to others must.
+   *
+   * @param {string} name
+   * @param {any} flow
+   */
+  const recordOutcome = (name, flow) => {
+    records.outcomes ||= {};
+    const outcomes = records.outcomes;
+    void vowTools.when(flow.getOutcome()).then(
+      value => {
+        if (!fenced) outcomes[name] = { status: 'fulfilled', value };
+      },
+      reason => {
+        if (!fenced) {
+          outcomes[name] = { status: 'rejected', value: reason.message };
+        }
+      },
+    );
+  };
 
   const start = () => {
-    ({ flow } = makeKit(scenario.activationArgs(caps)));
-    return flow;
+    /** @type {Record<string, any>} */
+    const outcomes = {};
+    for (const spec of activationSpecs) {
+      const makeKit = /** @type {any} */ (makeKits.get(spec.name));
+      const { flow } = makeKit(spec.args(caps, harden({ ...outcomes })));
+      flows.set(spec.name, flow);
+      outcomes[spec.name] = flow.getOutcome();
+      register(`vow:outcome:${spec.name}`, toPassableCap(flow.getOutcome()));
+      recordOutcome(spec.name, flow);
+    }
+    return flows.get(resultName);
   };
 
   /**
@@ -224,20 +322,60 @@ export const makeCheckpointWorld = ({
   };
 
   /**
+   * Restore every activation the checkpoint holds, then bind the old
+   * outcome vows: to a restored activation's new outcome, or to the outcome
+   * recorded when it completed in an earlier process.
+   *
    * @param {string} text from `exportText`
    * @param {{ redeliver?: boolean }} [opts]
    */
   const restore = (text, { redeliver: doRedeliver = true } = {}) => {
-    const checkpoint = fromCapData(JSON.parse(text));
-    ({ flow } = tools.restoreAsyncFlowKit(makeKit, checkpoint));
+    /** @type {Record<string, any>} */
+    const checkpoints = fromCapData(JSON.parse(text));
+    for (const name of Object.keys(checkpoints)) {
+      makeKits.has(name) || Fail`checkpoint of unknown activation ${q(name)}`;
+    }
+    for (const spec of activationSpecs) {
+      const checkpoint = checkpoints[spec.name];
+      if (checkpoint === undefined) continue;
+      const makeKit = /** @type {any} */ (makeKits.get(spec.name));
+      const { flow } = tools.restoreAsyncFlowKit(makeKit, checkpoint);
+      flows.set(spec.name, flow);
+      recordOutcome(spec.name, flow);
+    }
+    for (const [name, resolver] of outcomeForwarders) {
+      if (flows.has(name)) {
+        resolver.resolve(flows.get(name).getOutcome());
+        continue;
+      }
+      const recorded =
+        records.outcomes?.[name] ||
+        Fail`activation ${q(name)} is neither restored nor recorded`;
+      if (recorded.status === 'fulfilled') {
+        resolver.resolve(recorded.value);
+      } else {
+        resolver.reject(harden(Error(recorded.value)));
+      }
+    }
     if (doRedeliver) {
       redeliver();
     }
-    return flow;
+    return flows.get(resultName);
   };
 
-  /** Serialize the live activation. */
-  const exportText = () => JSON.stringify(toCapData(flow.exportCheckpoint()));
+  /** Serialize every activation that has not completed. */
+  const exportText = () => {
+    /** @type {Record<string, any>} */
+    const checkpoints = {};
+    for (const [name, flow] of flows) {
+      if (name === resultName || flow.getFlowState() !== 'Done') {
+        // The result activation is always exported, so that exporting a
+        // Done or Failed result is refused as before.
+        checkpoints[name] = flow.exportCheckpoint();
+      }
+    }
+    return JSON.stringify(toCapData(harden(checkpoints)));
+  };
 
   /**
    * Record an external settlement and deliver it if its vow is live here.
@@ -256,7 +394,8 @@ export const makeCheckpointWorld = ({
     }
   };
 
-  const getOutcome = () => vowTools.when(flow.getOutcome());
+  const getFlow = () => flows.get(resultName);
+  const getOutcome = () => vowTools.when(getFlow().getOutcome());
 
   // Not hardened: `records` must stay mutable.
   return {
@@ -271,7 +410,11 @@ export const makeCheckpointWorld = ({
     exportText,
     settle,
     getOutcome,
-    getFlow: () => flow,
+    getFlow,
+    getFlows: () => flows,
+    fence: () => {
+      fenced = true;
+    },
     fromCapData,
     toCapData,
   };
@@ -284,7 +427,12 @@ harden(makeCheckpointWorld);
  * @param {number} [turns] event-loop turns to wait
  */
 export const quiesce = async (turns = 5) => {
+  // setImmediate is Node's; other hosts, e.g. workerd, have setTimeout.
+  const nextTurn =
+    typeof setImmediate === 'function'
+      ? resolve => setImmediate(resolve)
+      : resolve => setTimeout(resolve, 0);
   for (let i = 0; i < turns; i += 1) {
-    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(nextTurn);
   }
 };

@@ -42,6 +42,7 @@
     "@endo/env-options": "^1.1.11",
     "@endo/init": "^1.1.13",
     "ava": "^8.0.1",
+    "esbuild": "^0.25.2",
     "tsd": "^0.33.0"
   },
   "publishConfig": {

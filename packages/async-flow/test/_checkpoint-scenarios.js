@@ -428,6 +428,93 @@ const twins = {
   ],
 };
 
+/**
+ * Two activations that share a vow, where the second awaits the first's
+ * outcome. Both are checkpointed together, with one slot table.
+ *
+ * `opts.finishFirstEarly`: complete A before the second checkpoint, so only
+ * the external records hold its outcome.
+ *
+ * @type {PhasedScenario}
+ */
+const pipeline = {
+  tag: 'Pipeline',
+  guestSource: '',
+  activations: [
+    {
+      name: 'A',
+      tag: 'PipelineA',
+      guestSource: `(async svc => {
+        const shared = await svc.shared();
+        const own = await svc.own('A');
+        return shared + own;
+      })`,
+      args: ({ svc }) => [svc],
+    },
+    {
+      name: 'B',
+      tag: 'PipelineB',
+      guestSource: `(async (svc, aOutcome, aOutcomeAgain) => {
+        const shared = await svc.shared();
+        const a = await aOutcome;
+        const own = await svc.own('B');
+        return [shared, a, own, aOutcome === aOutcomeAgain].join('|');
+      })`,
+      args: ({ svc }, { A }) => [svc, A, A],
+    },
+  ],
+  makeCaps: host => {
+    let sharedVow;
+    return {
+      svc: Far('Svc', {
+        shared() {
+          host.count('shared');
+          // One external operation, whichever activation asks first. A host
+          // would find it in its records; within a process it is cached.
+          sharedVow ||= host.startOp('shared', []);
+          return sharedVow;
+        },
+        own(name) {
+          host.count(`own:${name}`);
+          return host.startOp('own', [name]);
+        },
+      }),
+    };
+  },
+  phases: [
+    async w => {
+      w.start();
+      await quiesce();
+      return 'checkpoint'; // A and B both await the shared op1
+    },
+    async (w, { opts }) => {
+      w.settle('op1', 'fulfilled', 'S');
+      await quiesce();
+      if (opts.finishFirstEarly) {
+        w.settle('op2', 'fulfilled', 'R');
+        await quiesce();
+      }
+      return 'checkpoint';
+    },
+    async w => {
+      await quiesce();
+      // Settling A's op lets B start its own, so look again each time.
+      for (let more = true; more; ) {
+        const pending = Object.entries(w.records.ops).find(
+          ([_, op]) => op.status === 'pending',
+        );
+        more = pending !== undefined;
+        if (pending) {
+          const [opId, op] = pending;
+          w.settle(opId, 'fulfilled', op.args[0] === 'A' ? 'R' : 'T');
+          await quiesce();
+        }
+      }
+      return 'outcome';
+    },
+  ],
+};
+
 /** @type {Record<string, PhasedScenario>} */
 export const scenarios = harden({
   publish,
@@ -437,4 +524,5 @@ export const scenarios = harden({
   identity,
   effects,
   twins,
+  pipeline,
 });

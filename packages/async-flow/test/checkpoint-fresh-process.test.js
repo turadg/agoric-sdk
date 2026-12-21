@@ -330,3 +330,37 @@ test('crash after an effect and before a checkpoint repeats the call', async t =
   t.is(state.records.effects.naiveTotal, 20);
   t.deepEqual(state.records.effects.charged, { 'pay-1': 10 });
 });
+
+// /////////////////////// several activations, one host //////////////////////
+
+test('activations sharing a vow and an outcome, restored together', async t => {
+  const state = await runScenario('pipeline');
+  // B awaited A's outcome. A's restored activation has a new outcome vow;
+  // the host stood in for the old one with a vow it resolved to the new.
+  t.deepEqual(state.outcome, { status: 'fulfilled', value: 'S|SR|T|true' });
+  t.deepEqual(state.records.outcomes, {
+    A: { status: 'fulfilled', value: 'SR' },
+    B: { status: 'fulfilled', value: 'S|SR|T|true' },
+  });
+  // One settlement of the shared op woke both; nothing was called twice.
+  t.deepEqual(state.records.invocations, {
+    shared: 2,
+    'own:A': 1,
+    'own:B': 1,
+  });
+  t.is(pids(state).size, 3);
+});
+
+test('an outcome known only to the host records reaches a restored waiter', async t => {
+  // A completes before the second checkpoint, so only B is exported, and
+  // A's outcome reaches B in the next process only through the records.
+  const state = await runScenario('pipeline', { finishFirstEarly: true });
+  const exported = JSON.parse(JSON.parse(state.checkpoint).body.slice(1));
+  t.deepEqual(Object.keys(exported), ['B']);
+  t.deepEqual(state.outcome, { status: 'fulfilled', value: 'S|SR|T|true' });
+  t.deepEqual(state.records.invocations, {
+    shared: 2,
+    'own:A': 1,
+    'own:B': 1,
+  });
+});

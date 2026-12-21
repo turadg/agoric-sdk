@@ -1,12 +1,17 @@
 // eslint-disable-next-line import/order
 import { test, getBaggage, annihilate } from './prepare-test-env-ava.js';
 
+import { Fail } from '@endo/errors';
+import { E } from '@endo/eventual-send';
+import { makeMarshal } from '@endo/marshal';
 import { Far } from '@endo/pass-style';
 import { makeHeapZone } from '@agoric/zone/heap.js';
 import { makeDurableZone } from '@agoric/zone/durable.js';
-import { prepareVowTools } from '@agoric/vow';
+import { prepareVowTools, toPassableCap } from '@agoric/vow';
 import { prepareAsyncFlowTools } from '../src/async-flow.js';
 import { prepareLogStore } from '../src/log-store.js';
+import { prepareBijection } from '../src/bijection.js';
+import { makeReplayMembraneForTesting } from '../src/replay-membrane.js';
 import { assertCompleteLog } from '../src/checkpoint.js';
 import { FLOW_CHECKPOINT_FORMAT } from '../src/type-guards.js';
 import {
@@ -360,4 +365,195 @@ test('a durable-zone flow exports a checkpoint a heap zone restores', async t =>
   await quiesce();
   t.is(await second.vowTools.when(flow2.getOutcome()), 16);
   t.deepEqual(first.calls, [1, 'wait', 2]);
+});
+
+test('restoring one checkpoint into two independent heaps forks it', async t => {
+  const scenario = scenarios.publish;
+  const records = makeExternalRecords();
+  const w1 = makeCheckpointWorld({ scenario, records });
+  w1.start();
+  await quiesce();
+  const text = w1.exportText();
+  w1.fence();
+  // Approval arrives while no process runs; only the records know.
+  Object.assign(records.ops.op1, {
+    status: 'fulfilled',
+    value: true,
+    settledSeq: records.nextSettledSeq,
+  });
+  records.nextSettledSeq += 1;
+
+  // Two hosts restore the same checkpoint against the same records.
+  const w2 = makeCheckpointWorld({ scenario, records });
+  const w3 = makeCheckpointWorld({ scenario, records });
+  w2.restore(text);
+  w3.restore(text);
+  await quiesce();
+  // Replay is identical and calls nothing again...
+  t.is(records.invocations.createDraft, 1);
+  t.is(records.invocations.requestApproval, 1);
+  // ...but each fork then acts on its own. Nothing in the checkpoint can
+  // prevent this; a host must ensure one restoration (e.g., a lease).
+  t.is(records.invocations.publish, 2);
+  t.deepEqual(
+    Object.keys(records.ops).filter(id => records.ops[id].method === 'publish'),
+    ['op2', 'op3'],
+  );
+  w2.settle('op2', 'fulfilled', { views: 2 });
+  w3.settle('op3', 'fulfilled', { views: 3 });
+  t.is(await w2.getOutcome(), 2);
+  t.is(await w3.getOutcome(), 3);
+});
+
+/**
+ * A guest's `E(...)` through the membrane, which async-flow itself does not
+ * yet allow. The membrane makes the vow for the send's result, so no host
+ * created it.
+ *
+ * @param {Zone} zone
+ * @param {any} pingee
+ * @param {LogEntry[]} [initialLog]
+ * @param {ReturnType<typeof prepareVowTools>} [vowTools]
+ */
+const makeSendingMembrane = (
+  zone,
+  pingee,
+  initialLog = undefined,
+  vowTools = prepareVowTools(zone),
+) => {
+  const log = prepareLogStore(zone)(initialLog);
+  const bijection = prepareBijection(zone)();
+  const membrane = makeReplayMembraneForTesting({
+    log,
+    bijection,
+    vowTools,
+    watchWake: () => {},
+    panic: problem => Fail`panic over ${problem}`,
+    __eventualSendForTesting: true,
+  });
+  const guestPingee = membrane.hostToGuest(pingee);
+  membrane.wake();
+  const sent = E(guestPingee).ping('send');
+  void E.sendOnly(guestPingee).ping('sendOnly');
+  guestPingee.ping('call');
+  return { log, sent };
+};
+
+/**
+ * Marshal a log whose vows the host did not all create, minting IDs for
+ * them. A host that only names what it created would refuse (tested).
+ *
+ * @param {Map<any, string>} known
+ */
+const makeMintingMarshal = known => {
+  let next = 0;
+  return makeMarshal(
+    val => {
+      if (!known.has(val)) {
+        known.set(val, `vow:unaccounted:${(next += 1)}`);
+      }
+      return known.get(val);
+    },
+    undefined,
+    { serializeBodyFormat: 'smallcaps', errorTagging: 'off' },
+  );
+};
+
+test('eventual-send entries are complete logs and replay without resending', async t => {
+  let pings = 0;
+  const pingee = Far('Pingee', {
+    ping() {
+      pings += 1;
+    },
+  });
+  const first = makeSendingMembrane(makeHeapZone(), pingee);
+  t.is(await first.sent, undefined);
+  await quiesce();
+  t.is(pings, 3);
+  const entries = first.log.dumpUnfiltered();
+  t.deepEqual(
+    entries.map(([op]) => op),
+    // Eventual sends are queued, so the synchronous call is logged first.
+    [
+      'startGeneration',
+      'checkCall',
+      'doReturn',
+      'checkSend',
+      'doReturn',
+      'checkSendOnly',
+      'doFulfill',
+    ],
+  );
+  t.notThrows(() => assertCompleteLog(/** @type {any} */ (entries)));
+
+  const strict = makeMarshal(
+    val => (val === pingee ? 'cap:pingee' : Fail`no stable ID for ${val}`),
+    undefined,
+    { serializeBodyFormat: 'smallcaps', errorTagging: 'off' },
+  );
+  t.throws(() => strict.toCapData(harden(entries)), {
+    message: /no stable ID for .*VowInternalsKit vowV0/,
+  });
+
+  const capData = makeMintingMarshal(
+    new Map([[pingee, 'cap:pingee']]),
+  ).toCapData(harden(entries));
+  const zone2 = makeHeapZone();
+  const vowTools2 = prepareVowTools(zone2);
+  let pings2 = 0;
+  const pingee2 = Far('Pingee', {
+    ping() {
+      pings2 += 1;
+    },
+  });
+  const { fromCapData } = makeMarshal(undefined, slot =>
+    slot === 'cap:pingee' ? pingee2 : toPassableCap(vowTools2.makeVowKit().vow),
+  );
+  const second = makeSendingMembrane(
+    zone2,
+    pingee2,
+    /** @type {any} */ (fromCapData(capData)),
+    vowTools2,
+  );
+  t.is(await second.sent, undefined, 'logged fulfillment replayed');
+  t.false(second.log.isReplaying());
+  t.is(pings2, 0, 'nothing resent or recalled');
+});
+
+test('a send result pending at checkpoint outlives its host', async t => {
+  // The send's result vow lived in the exporting process. After restore,
+  // nothing can settle it, so the restoring host must decide its fate.
+  const pingee = Far('Pingee', {
+    // A result that never arrives, for the eventual send only. (A
+    // synchronous host call cannot return a promise.)
+    ping: kind => (kind === 'send' ? new Promise(() => {}) : undefined),
+  });
+  const first = makeSendingMembrane(makeHeapZone(), pingee);
+  await quiesce();
+  const entries = first.log.dumpUnfiltered();
+  t.false(entries.some(([op]) => op === 'doFulfill'));
+  const known = new Map([[pingee, 'cap:pingee']]);
+  const capData = makeMintingMarshal(known).toCapData(harden(entries));
+
+  const zone2 = makeHeapZone();
+  const vowTools2 = prepareVowTools(zone2);
+  const pingee2 = Far('Pingee', {
+    ping: () => Fail`must not be called`,
+  });
+  const { fromCapData } = makeMarshal(undefined, slot => {
+    if (slot === 'cap:pingee') return pingee2;
+    // Unaccounted for: its host is gone. Settle it as ended.
+    const { vow, resolver } = vowTools2.makeVowKit();
+    resolver.reject(harden(Error(`vow host ended: ${slot}`)));
+    return toPassableCap(vow);
+  });
+  const second = makeSendingMembrane(
+    zone2,
+    pingee2,
+    /** @type {any} */ (fromCapData(capData)),
+    vowTools2,
+  );
+  await t.throwsAsync(second.sent, {
+    message: 'vow host ended: vow:unaccounted:1',
+  });
 });
