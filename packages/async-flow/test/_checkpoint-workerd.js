@@ -3,9 +3,12 @@
  *
  * The same phases as `_checkpoint-worker.js` run in a Cloudflare workerd
  * isolate. Each phase starts a new `workerd serve` process, posts the state
- * to it, and kills it once it responds. workerd forbids evaluating strings,
- * so guests are bundled as module functions instead of being evaluated in a
- * Compartment.
+ * to it, and kills it once it responds.
+ *
+ * workerd lets code be evaluated from strings only while the worker starts
+ * (module top level), not while it handles a request. So the worker
+ * evaluates each guest in a fresh SES Compartment at startup, as the Node
+ * host does per world, and each phase uses those guests.
  */
 import { spawn } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -18,7 +21,7 @@ import { scenarios } from './_checkpoint-scenarios.js';
 
 const testDir = fileURLToPath(new URL('.', import.meta.url));
 
-/** Bundled guests by tag, from every scenario's guest sources. */
+/** Guest sources by tag, from every scenario. */
 const guestModuleSource = () => {
   /** @type {Map<string, string>} */
   const byTag = new Map();
@@ -27,23 +30,50 @@ const guestModuleSource = () => {
       byTag.set(spec.tag, spec.guestSource);
     }
   }
-  const entries = [...byTag].map(
-    ([tag, source]) => `  ${JSON.stringify(tag)}: ${source},`,
-  );
-  return `export const guestFuncs = {\n${entries.join('\n')}\n};\n`;
+  return `export const guestSources = ${JSON.stringify(
+    Object.fromEntries(byTag),
+    null,
+    2,
+  )};\n`;
 };
 
 const entrySource = `
 import '@endo/init/debug.js';
 import { runPhase } from './_checkpoint-phase.js';
-import { guestFuncs } from 'checkpoint-guests';
+import { guestSources } from 'checkpoint-guests';
+
+// Startup is the only time workerd allows evaluating strings.
+const guestFuncs = Object.fromEntries(
+  Object.entries(guestSources).map(([tag, source]) => [
+    tag,
+    new Compartment().evaluate(source),
+  ]),
+);
+const tryEval = thunk => {
+  try {
+    return thunk();
+  } catch (err) {
+    return \`\${err.name}: \${err.message}\`;
+  }
+};
+const atStartup = {
+  guestSeesFetch: new Compartment().evaluate('typeof fetch'),
+  compartmentEvaluate: tryEval(() => new Compartment().evaluate('1 + 1')),
+};
 
 let isolateId;
 export default {
   async fetch(request) {
     // Random values are not allowed at module scope in workerd.
     isolateId ||= 'workerd:' + crypto.randomUUID();
-    const scenarioName = new URL(request.url).searchParams.get('scenario');
+    const url = new URL(request.url);
+    if (url.searchParams.has('probe')) {
+      const atRequest = {
+        compartmentEvaluate: tryEval(() => new Compartment().evaluate('1 + 1')),
+      };
+      return new Response(JSON.stringify({ atStartup, atRequest }));
+    }
+    const scenarioName = url.searchParams.get('scenario');
     const { state, opts } = await request.json();
     return new Promise(resolve => {
       void runPhase({
@@ -113,15 +143,14 @@ const freePort = () =>
   });
 
 /**
- * Start `workerd serve`, post one phase, and kill the process.
+ * Start `workerd serve`, post one request, and kill the process.
  *
  * @param {string} workerd path to the workerd binary
  * @param {string} dir
- * @param {string} scenario
- * @param {any} state
- * @param {any} opts
+ * @param {string} query
+ * @param {any} body
  */
-const runOnePhase = async (workerd, dir, scenario, state, opts) => {
+const requestOnce = async (workerd, dir, query, body) => {
   const port = await freePort();
   const child = spawn(
     workerd,
@@ -143,8 +172,8 @@ const runOnePhase = async (workerd, dir, scenario, state, opts) => {
       );
     });
     const response = await fetch(
-      `http://127.0.0.1:${port}/?scenario=${scenario}`,
-      { method: 'POST', body: JSON.stringify({ state, opts }) },
+      `http://127.0.0.1:${port}/?${query}`,
+      { method: 'POST', body: JSON.stringify(body) },
     );
     const text = await response.text();
     try {
@@ -182,10 +211,29 @@ export const runScenarioInWorkerd = async (workerd, scenario, opts = {}) => {
       done: false,
     };
     for (let i = 0; i < 10; i += 1) {
-      state = await runOnePhase(workerd, dir, scenario, state, opts);
+      state = await requestOnce(workerd, dir, `scenario=${scenario}`, {
+        state,
+        opts,
+      });
       if (state.done) return state;
     }
     throw Error(`${scenario} did not finish`);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+};
+
+/**
+ * Where workerd allows a Compartment to evaluate: at startup and while
+ * handling a request.
+ *
+ * @param {string} workerd path to the workerd binary
+ */
+export const probeWorkerdEvaluation = async workerd => {
+  const dir = await mkdtemp(join(tmpdir(), 'async-flow-workerd-'));
+  try {
+    await buildWorker(dir);
+    return await requestOnce(workerd, dir, 'probe', {});
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

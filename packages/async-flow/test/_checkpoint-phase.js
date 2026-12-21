@@ -16,7 +16,7 @@ const ENDED = harden(Error('process ended'));
  * @param {string | number} args.processId
  * @param {(state: any, code: number) => void} args.endProcess called once,
  *   in the turn the process ends. Node exits there; workerd responds.
- * @param {Record<string, Function>} [args.guestFuncs] bundled guests by tag
+ * @param {Record<string, Function>} [args.guestFuncs] guests by tag, already evaluated
  */
 export const runPhase = async ({
   scenarioName,

@@ -108,8 +108,8 @@ const marshalOptions = /** @type {const} */ ({
  * @param {boolean} [opts.checkIface] reject reconstructions whose interface
  *   differs from the one recorded in the checkpoint (default true)
  * @param {Record<string, Function>} [opts.guestFuncs] guests by tag, used
- *   instead of evaluating `guestSource`, for hosts that forbid evaluating
- *   strings (workerd)
+ *   instead of evaluating `guestSource`, for hosts that must evaluate them earlier
+ *   (workerd evaluates them in Compartments at startup)
  */
 export const makeCheckpointWorld = ({
   scenario,

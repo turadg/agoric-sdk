@@ -188,28 +188,39 @@ delivery is uncertain.
 
 The tests run each phase in a fresh Node process and in a fresh workerd
 process (`WORKERD=/path/to/workerd yarn ava test/checkpoint-workerd.test.js`).
-SES lockdown, HeapZone, vow tools, async-flow and marshal all work in workerd
-without changes. Two things differ:
+They pass on Node 26.15.1 and workerd 1.20261217.1 (V8 16.0). SES lockdown,
+HeapZone, vow tools, async-flow and marshal all work in workerd without
+changes. Two things differ:
 
-- workerd forbids evaluating code from strings, so
-  `new Compartment().evaluate(...)` fails. Guests must be bundled as module
-  functions. That means a guest is closed by construction and review, not
-  confined by a Compartment. The ways around string evaluation fail in
-  workerd 2026-12-17 (V8 16.0), as probed:
-  - Source-phase imports. `import source guest from './guest.js'` parses,
-    but loading fails with "Source phase import not available for module",
-    even with `v8Flags = ["--js-source-phase-imports"]`. V8 supports source
-    phase only for Wasm, and has no `ModuleSource` global. Even with
-    JavaScript sources, a source does not confine by itself: importing it
-    runs it with the host's globals. Confinement also needs a Compartment
-    that accepts native sources. The SES shim does that (`__native__`) only
-    on XS.
-  - ShadowRealm. With `--harmony-shadow-realm` a realm is constructed, but
-    `importValue` throws "Not supported". Its callable boundary would also
-    keep the guest from sharing objects with the membrane.
+- workerd lets code be evaluated from strings only while a worker starts
+  (module top level), not while it handles a request. A function compiled at
+  startup can be called during a request. So the workerd host evaluates each
+  guest in a fresh SES Compartment at startup, and the guest is confined as
+  it is on Node (tested: such a guest sees no `fetch`, and a Compartment
+  created during a request cannot evaluate). Guest sources must therefore be
+  part of the deployed worker. The `allow_insecure_inefficient_logged_eval`
+  compatibility flag allows evaluation at any time, but it is named as unsafe
+  and the tests do not use it.
 - The host fences by responding and then having its process killed, rather
   than by exiting. Until then, the reference host makes its capabilities throw
   if called, so a late effect would be visible.
+
+What was probed as an alternative to string evaluation, with `--experimental`,
+the `experimental` compatibility flag and every `--js-*` and `--harmony*` V8
+flag on workerd, and every such V8 flag plus `--experimental-vm-modules` and
+`--experimental-shadow-realm` on Node 26:
+
+| | workerd 1.20261217.1 (V8 16.0) | Node 26.15.1 (V8 14.6) |
+|---|---|---|
+| `import source` of a JS module, static or dynamic | parses; fails to load ("Source phase import not available") | parses; fails to load ("Source phase import object is not defined") |
+| `ModuleSource`, `AbstractModuleSource` globals | absent | absent |
+| `ShadowRealm` `importValue` and `evaluate` | constructed; both throw "Not supported" | both work |
+
+V8 implements source phase only for Wasm. Even with JavaScript sources, a
+source does not confine by itself: importing it runs it with the host's
+globals, and the SES shim runs native sources in a Compartment (`__native__`)
+only on XS. A ShadowRealm passes only primitives and functions across its
+boundary, so the guest could not share objects with the membrane.
 
 ### Host powers
 
@@ -255,8 +266,8 @@ slot naming are separate host-side versions.
 - Several activations are checkpointed by the host, not by async-flow. There
   is no atomic multi-activation export.
 - Eventual-send results have no host identity (see "Eventual sends").
-- No guest confinement in hosts that forbid string evaluation, such as
-  workerd. That waits on JavaScript source-phase imports in V8 and on native
-  sources in the SES shim (see "Hosts").
+- In workerd, guests are confined only if their sources are deployed with
+  the worker. Guests that arrive later would need JavaScript source-phase
+  imports in V8 and native sources in the SES shim (see "Hosts").
 - Restore needs `prepareAsyncFlowKit`. The `asyncFlow` wrapper does not expose
   the maker.

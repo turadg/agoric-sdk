@@ -10,7 +10,10 @@
 import '@endo/init/debug.js';
 
 import test from 'ava';
-import { runScenarioInWorkerd } from './_checkpoint-workerd.js';
+import {
+  probeWorkerdEvaluation,
+  runScenarioInWorkerd,
+} from './_checkpoint-workerd.js';
 
 const { WORKERD } = process.env;
 const workerdTest = WORKERD ? test.serial : test.skip;
@@ -71,4 +74,15 @@ workerdTest('activations sharing vows and outcomes, in workerd', async t => {
     'pipeline',
   );
   t.deepEqual(state.outcome, { status: 'fulfilled', value: 'S|SR|T|true' });
+});
+
+workerdTest('guests are confined: Compartments evaluate at startup only', async t => {
+  const { atStartup, atRequest } = await probeWorkerdEvaluation(
+    /** @type {string} */ (WORKERD),
+  );
+  t.deepEqual(atStartup, { guestSeesFetch: 'undefined', compartmentEvaluate: 2 });
+  t.regex(
+    atRequest.compartmentEvaluate,
+    /^EvalError: Code generation from strings disallowed/,
+  );
 });
