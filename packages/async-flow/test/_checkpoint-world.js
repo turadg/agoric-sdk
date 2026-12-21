@@ -23,7 +23,8 @@ import { Fail, q } from '@endo/errors';
 import { makeMarshal } from '@endo/marshal';
 import { getInterfaceOf } from '@endo/pass-style';
 import { makeHeapZone } from '@agoric/base-zone/heap.js';
-import { prepareVowTools, toPassableCap } from '@agoric/vow';
+import { prepareBasicVowTools } from '@agoric/vow/src/tools.js';
+import { toPassableCap } from '@agoric/vow/src/vow-utils.js';
 import { prepareAsyncFlowTools } from '../src/async-flow.js';
 
 /**
@@ -119,11 +120,14 @@ export const makeCheckpointWorld = ({
   guestFuncs = {},
 }) => {
   const zone = makeHeapZone('checkpointWorld');
-  const vowTools = prepareVowTools(zone);
+  // This host has no upgrades: nothing it hands out is retried, and a
+  // rejected promise endowment is a real rejection. Its vows end with its heap.
+  const vowTools = prepareBasicVowTools(zone);
   /** @type {Error[]} */
   const panics = [];
   const tools = prepareAsyncFlowTools(zone, {
     vowTools,
+    isUpgradeDisconnection: () => false,
     panicHandler: err => {
       panics.push(err);
     },

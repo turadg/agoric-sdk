@@ -194,10 +194,40 @@ without changes. Two things differ:
 - workerd forbids evaluating code from strings, so
   `new Compartment().evaluate(...)` fails. Guests must be bundled as module
   functions. That means a guest is closed by construction and review, not
-  confined by a Compartment.
+  confined by a Compartment. The ways around string evaluation fail in
+  workerd 2026-12-17 (V8 16.0), as probed:
+  - Source-phase imports. `import source guest from './guest.js'` parses,
+    but loading fails with "Source phase import not available for module",
+    even with `v8Flags = ["--js-source-phase-imports"]`. V8 supports source
+    phase only for Wasm, and has no `ModuleSource` global. Even with
+    JavaScript sources, a source does not confine by itself: importing it
+    runs it with the host's globals. Confinement also needs a Compartment
+    that accepts native sources. The SES shim does that (`__native__`) only
+    on XS.
+  - ShadowRealm. With `--harmony-shadow-realm` a realm is constructed, but
+    `importValue` throws "Not supported". Its callable boundary would also
+    keep the guest from sharing objects with the membrane.
 - The host fences by responding and then having its process killed, rather
   than by exiting. Until then, the reference host makes its capabilities throw
   if called, so a late effect would be visible.
+
+### Host powers
+
+A host that is not SwingSet passes its own powers to `prepareAsyncFlowTools`:
+
+- `vowTools`, for example from `prepareBasicVowTools` with the host's own
+  `isRetryableReason`. The membrane's eventual sends shorten vows with this
+  `when`. They used to use `heapVowE` from `@agoric/vow/vat.js`, which
+  applies SwingSet's retry policy whatever the host's is.
+- `isUpgradeDisconnection`, which decides whether a rejected promise
+  endowment means only that its host went away (the vow stays pending for
+  the next incarnation's promise) or a real rejection. It defaults to
+  SwingSet's upgrade disconnection.
+
+`test/host-powers.test.js` covers both, and fails without them. The reference
+checkpoint host uses `prepareBasicVowTools` and `isUpgradeDisconnection: () =>
+false`. The SwingSet defaults are still imported as defaults, so importing
+async-flow still loads `@agoric/vow/vat.js` and `@agoric/internal`.
 
 ## Errors
 
@@ -224,6 +254,8 @@ slot naming are separate host-side versions.
   is no atomic multi-activation export.
 - Eventual-send results have no host identity (see "Eventual sends").
 - No guest confinement in hosts that forbid string evaluation, such as
-  workerd.
+  workerd. That waits on JavaScript source-phase imports in V8 and on native
+  sources in the SES shim (see "Hosts").
+- The SwingSet defaults are injectable but still imported.
 - Restore needs `prepareAsyncFlowKit`. The `asyncFlow` wrapper does not expose
   the maker.
