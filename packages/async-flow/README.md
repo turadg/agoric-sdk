@@ -28,6 +28,8 @@ asyncFlow(
 ```
 with async functions that reproduce the original's logged behavior. In these later incarnations, you only need to capture the returned `wrapperFunc` if you want to create new activations. Regardless, the old activations continue.
 
+Outside SwingSet, an activation can instead be exported as a portable checkpoint and restored by replay in a fresh zone, e.g., in another process. See [docs/checkpoints.md](./docs/checkpoints.md) for what the host must provide.
+
 ---
 
 > [!IMPORTANT]
